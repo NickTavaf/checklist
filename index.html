@@ -271,6 +271,18 @@ canvas#confetti { position:fixed; inset:0; width:100%; height:100%; pointer-even
 .modal-overlay.open { display:flex; }
 .modal { width:100%; max-width:560px; max-height:85vh; max-height:85dvh; overflow-y:auto; overscroll-behavior:contain; background:var(--poster-card-bg); border:1px solid var(--poster-border); color:var(--poster-text); padding:24px; border-radius:var(--poster-radius); box-shadow:var(--poster-shadow); }
 .modal h2 { margin:0 0 10px; font:600 27px/1.15 var(--poster-display); color:var(--poster-text); }
+.ev-import { display:flex; align-items:center; gap:12px; width:100%; margin:-4px 0 16px; padding:12px 14px; text-align:left; background:var(--poster-bg); color:var(--poster-text); border:1px solid var(--poster-border); border-radius:var(--poster-control-radius); cursor:pointer; font:inherit; }
+.ev-import > span:first-child { font-size:20px; }
+.ev-import b, .im-feed b, .im-class b { display:block; font:600 15px/1.3 var(--poster-sans); }
+.ev-import small, .im-feed small, .im-class small { display:block; font:400 12.5px/1.4 var(--poster-sans); color:var(--poster-text-soft); }
+.ev-import .arrow { margin-left:auto; font-size:22px; }
+.im-url { display:flex; gap:8px; } .im-url input { flex:1; min-width:0; } .im-url .modal-btn { flex:none; width:auto; padding-left:18px; padding-right:18px; }
+.im-help { margin:8px 0 0; font:400 13px/1.5 var(--poster-sans); color:var(--poster-text-soft); } .im-help summary { cursor:pointer; color:var(--poster-text); } .im-help p { margin:6px 0; }
+.im-shot { margin-top:10px; } .im-shot small:empty { display:none; }
+.im-found { display:grid; gap:6px; margin:12px 0; } .im-class { display:flex; gap:10px; align-items:flex-start; }
+.im-feed { display:flex; align-items:center; gap:10px; padding:8px 0; } .im-feed .im-name { flex:1; min-width:0; }
+.im-dot { width:12px; height:12px; border-radius:50%; background:var(--c); flex:none; }
+#imStatus { margin-top:12px; } #imStatus.ok { color:var(--poster-text); }
 .modal-sub { margin-bottom:20px; color:var(--poster-text-soft); font-size:14px; line-height:1.5; }
 .modal textarea { display:block; width:100%; min-height:140px; resize:vertical; border:1px solid var(--poster-border); border-radius:var(--poster-control-radius); padding:12px; font:400 16px/1.5 var(--poster-sans); background:var(--poster-bg); color:var(--poster-text); }
 .modal textarea::placeholder { color:var(--poster-text-soft); opacity:1; }
@@ -1824,6 +1836,7 @@ body:has(#page-notebook:not([hidden])) { padding-bottom:0; }
 <div class="modal-overlay" id="eventModal">
   <form class="modal ev-form" id="eventForm" autocomplete="off">
     <h2 id="eventModalTitle">Add to calendar</h2>
+    <button type="button" class="ev-import" id="evImport"><span aria-hidden="true">&#8681;</span><span><b>Import your class schedule</b><small>Canvas, Google Classroom, a schedule builder, or a screenshot</small></span><span class="arrow" aria-hidden="true">&rsaquo;</span></button>
     <label class="ev-field"><span>What</span><input id="evTitle" type="text" maxlength="120" placeholder="Title" required></label>
     <div class="ev-row">
       <label class="ev-field"><span>Date</span><input id="evDate" type="date" required></label>
@@ -1837,6 +1850,28 @@ body:has(#page-notebook:not([hidden])) { padding-bottom:0; }
       <button type="submit" class="modal-btn primary" id="evSave">Add</button>
     </div>
   </form>
+</div>
+
+<div class="modal-overlay" id="importModal">
+  <div class="modal im-modal">
+    <h2>Import your schedule</h2>
+    <div class="modal-sub">Bring in your classes and due dates. Links keep themselves up to date.</div>
+    <label class="ev-field"><span>Paste a calendar link</span>
+      <div class="im-url"><input id="imUrl" type="url" inputmode="url" placeholder="https://… or webcal://…"><button type="button" class="modal-btn primary" id="imUrlAdd">Add</button></div>
+    </label>
+    <details class="im-help"><summary>Where do I find my link?</summary>
+      <p><b>Canvas:</b> open Calendar, then tap <i>Calendar Feed</i> at the bottom right and copy the link.</p>
+      <p><b>Google Classroom:</b> each class has its own Google Calendar. In Google Calendar, open the class calendar's Settings and copy <i>Secret address in iCal format</i>. (Some schools turn this off.)</p>
+      <p><b>Schedule builders:</b> look for <i>Export</i>, <i>Add to calendar</i> or <i>iCal / .ics</i>. A downloaded .ics file works too.</p>
+    </details>
+    <div class="or-line"><span>or</span></div>
+    <label class="file-pick"><input type="file" id="imFile" accept=".ics,text/calendar"><span class="fp-icon" aria-hidden="true">&#8679;</span><span><b>Upload a calendar file</b><small>An .ics file from any calendar or schedule site</small></span></label>
+    <label class="file-pick im-shot"><input type="file" id="imShot" accept="image/*" multiple><span class="fp-icon" aria-hidden="true">&#9635;</span><span><b>Upload a screenshot</b><small id="imShotName"></small><small>Of your weekly schedule. The AI picks out each class.</small></span></label>
+    <div id="imClasses"></div>
+    <div class="modal-status" id="imStatus" hidden></div>
+    <div id="imFeeds"></div>
+    <div class="modal-actions"><button type="button" class="modal-btn secondary" id="imClose">Done</button></div>
+  </div>
 </div>
 
 <div class="modal-overlay" id="authModal">
@@ -3060,8 +3095,10 @@ function fmtTime(t) {
 function schedItemsByDate() {
   const map = {};
   [...myEvents].sort((a, b) => (a.time || "").localeCompare(b.time || "")).forEach(ev => {
-    (map[ev.date] = map[ev.date] || []).push({ id: ev.id, date: ev.date, title: ev.title, time: fmtTime(ev.time), desc: ev.notes, cls: ev.time ? "" : "Reminder", color: ev.color || EVENT_COLORS[0], event: true });
+    (map[ev.date] = map[ev.date] || []).push({ id: ev.id, date: ev.date, title: ev.title, time: fmtTime(ev.time), desc: ev.notes, cls: ev.time ? "" : "Reminder", color: ev.color || EVENT_COLORS[0], event: true, sortTime: ev.time || "" });
   });
+  feedItemsByDate(map);
+  Object.values(map).forEach(list => list.sort((a, b) => (a.sortTime ?? "~").localeCompare(b.sortTime ?? "~")));
   if (!sched.showAssignments) return map;
   getAllAssignments().forEach(a => {
     if (!a.date) return;
@@ -3114,6 +3151,16 @@ function holidayOn(key) { return holidaysFor(+key.slice(0,4))[key] || ""; }
 let openMarkId = null, confirmDeleteId = null;
 function markHTML(it, withDesc) {
   if (it.id === openMarkId && !markHTML.inMonth) {
+    if (it.imported) {
+      const when = sParse(it.date).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+      const safe = /^https:\/\//i.test(it.link || "") ? it.link : "";
+      return `<div class="sopen" style="--mc:${it.color}">${markChip(it, withDesc, true)}
+        <div class="sdrop">
+          <div class="sdrop-when">${sEsc(it.cls)} · ${when}${it.time ? " · " + sEsc(it.time) : ""}</div>
+          ${it.desc ? `<p class="sdrop-desc">${sEsc(it.desc)}</p>` : ""}
+          ${safe ? `<div class="sdrop-btns"><a class="action-btn" href="${sEsc(safe)}" target="_blank" rel="noopener">Open in ${sEsc(it.cls)}</a></div>` : ""}
+        </div></div>`;
+    }
     if (it.event) {
       const when = sParse(it.date).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
       return `<div class="sopen" style="--mc:${it.color}">${markChip(it, withDesc, true)}
@@ -3495,6 +3542,230 @@ document.getElementById("eventForm").addEventListener("submit", e => {
   sched.date = date;
   renderSchedule();
 });
+
+/* ---- Calendar imports: class schedules and coursework from other sites.
+   A source is a calendar link (Canvas "Calendar Feed", a Google Calendar iCal link, a
+   schedule builder's export), an .ics file, or a screenshot of a schedule read by the AI.
+   Stored on this device in "calendarFeeds"; link sources refresh themselves every few hours. ---- */
+const IMPORT_URL = "https://checklist.tavan388.workers.dev";
+async function importCall(path, body) {
+  const resp = await fetch(IMPORT_URL + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || data.error) throw new Error(data.error || "Something went wrong. Try again.");
+  return data;
+}
+let calFeeds = []; try { calFeeds = JSON.parse(localStorage.getItem("calendarFeeds") || "[]"); } catch(e) {}
+if (!Array.isArray(calFeeds)) calFeeds = [];
+function saveFeeds() { try { localStorage.setItem("calendarFeeds", JSON.stringify(calFeeds)); } catch(e) {} }
+const FEED_COLORS = ["#2459F6", "#1E9E5A", "#7447DB", "#C2185B", "#FF7849", "#171914"];
+const ICS_DAYS = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+
+// Read an .ics file into simple events: { uid, title, date, time, endTime, loc, desc, link, rule, exdates }
+function parseIcs(text) {
+  const lines = String(text).replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, "").split("\n");
+  const out = [], unesc = v => v.replace(/\\n/gi, "\n").replace(/\\([,;\\])/g, "$1");
+  let ev = null;
+  const when = (params, v) => {
+    const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?/.exec(v); if (!m) return null;
+    if (!m[4] || /VALUE=DATE(?!-)/i.test(params)) return { date: `${m[1]}-${m[2]}-${m[3]}`, time: "" };
+    let d = new Date(+m[1], m[2]-1, +m[3], +m[4], +m[5]);
+    if (m[7]) d = new Date(Date.UTC(+m[1], m[2]-1, +m[3], +m[4], +m[5])); // UTC → this device's time
+    return { date: sKey(d), time: `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}` };
+  };
+  for (const line of lines) {
+    if (/^BEGIN:VEVENT/i.test(line)) { ev = { exdates: [] }; continue; }
+    if (/^END:VEVENT/i.test(line)) { if (ev && ev.date && ev.title) out.push(ev); ev = null; continue; }
+    if (!ev) continue;
+    const i = line.indexOf(":"); if (i < 0) continue;
+    const head = line.slice(0, i), v = line.slice(i + 1), name = head.split(";")[0].toUpperCase(), params = head.slice(name.length);
+    if (name === "SUMMARY") ev.title = unesc(v).trim().slice(0, 200);
+    else if (name === "DTSTART") { const w = when(params, v); if (w) { ev.date = w.date; ev.time = w.time; } }
+    else if (name === "DTEND") { const w = when(params, v); if (w) ev.endTime = w.time; }
+    else if (name === "LOCATION") ev.loc = unesc(v).trim().slice(0, 200);
+    else if (name === "DESCRIPTION") ev.desc = unesc(v).trim().slice(0, 1000);
+    else if (name === "URL") ev.link = v.trim();
+    else if (name === "UID") ev.uid = v.trim();
+    else if (name === "RECURRENCE-ID") { const w = when(params, v); if (w) ev.recurOf = w.date; }
+    else if (name === "EXDATE") v.split(",").forEach(x => { const w = when(params, x); if (w) ev.exdates.push(w.date); });
+    else if (name === "RRULE") {
+      const r = {}; v.split(";").forEach(p => { const [k, val] = p.split("="); r[k.toUpperCase()] = val; });
+      ev.rule = { freq: (r.FREQ || "").toUpperCase(), interval: +r.INTERVAL || 1, count: +r.COUNT || 0,
+        until: r.UNTIL ? (when("", r.UNTIL) || {}).date : "", byday: (r.BYDAY || "").split(",").map(s => ICS_DAYS[s.replace(/[^A-Z]/gi, "").toUpperCase()]).filter(n => n != null) };
+    }
+  }
+  // a moved/changed single class replaces that day of its series
+  out.filter(e => e.recurOf && e.uid).forEach(o => { const base = out.find(e => e.uid === o.uid && e.rule); if (base) base.exdates.push(o.recurOf); });
+  return out;
+}
+
+// Turn repeating events into one entry per day (up to about a year past today).
+function expandEvents(list) {
+  const res = [], horizon = sAdd(getTodayStr(), 400);
+  list.forEach(e => {
+    const base = { title: e.title, time: e.time || "", endTime: e.endTime || "", loc: e.loc || "", desc: e.desc || "", link: e.link || "" };
+    if (!e.rule || !["DAILY", "WEEKLY"].includes(e.rule.freq)) { res.push({ ...base, date: e.date }); return; }
+    const r = e.rule, days = r.freq === "WEEKLY" ? (r.byday.length ? r.byday : [sParse(e.date).getDay()]) : null;
+    const end = r.until && r.until < horizon ? r.until : horizon, ex = new Set(e.exdates || []);
+    let n = 0, key = e.date;
+    for (let guard = 0; key <= end && guard < 3000; guard++, key = sAdd(key, 1)) {
+      const d = sParse(key), weeks = Math.floor((d - sParse(sMonday(e.date))) / 6048e5), daysIn = Math.round((d - sParse(e.date)) / 864e5);
+      const hit = days ? days.includes(d.getDay()) && weeks % r.interval === 0 : daysIn % r.interval === 0;
+      if (!hit) continue;
+      if (r.count && ++n > r.count) break;
+      if (!ex.has(key)) res.push({ ...base, date: key });
+    }
+  });
+  return res.slice(0, 5000);
+}
+
+// Classes read from a screenshot → weekly events between the term dates
+function classesToEvents(classes, from, to) {
+  const res = [], DN = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  classes.forEach(c => {
+    const s = c.startDate || from, e = c.endDate || to, days = c.days.map(d => DN.indexOf(d));
+    for (let k = s, g = 0; k <= e && g < 400; k = sAdd(k, 1), g++)
+      if (days.includes(sParse(k).getDay())) res.push({ title: c.name, date: k, time: c.start, endTime: c.end || "", loc: c.location || "", desc: "", link: "" });
+  });
+  return res;
+}
+
+function feedItemsByDate(map) {
+  calFeeds.forEach(f => {
+    if (f.hidden) return;
+    (f.events || []).forEach((ev, i) => {
+      const id = `feed:${f.id}:${i}`;
+      const time = ev.time ? fmtTime(ev.time) + (ev.endTime ? "–" + fmtTime(ev.endTime) : "") : "";
+      (map[ev.date] = map[ev.date] || []).push({ id, date: ev.date, title: ev.title, time, desc: [ev.loc, ev.desc].filter(Boolean).join("\n"), cls: f.name, color: f.color, event: true, imported: f, link: ev.link, sortTime: ev.time || "" });
+    });
+  });
+}
+
+async function refreshFeed(f) {
+  const { ics } = await importCall("/ics", { url: f.url });
+  f.events = expandEvents(parseIcs(ics));
+  f.updated = Date.now();
+}
+// link sources refresh on open if they're more than 6 hours old
+(async () => {
+  let changed = false;
+  for (const f of calFeeds) if (f.url && Date.now() - (f.updated || 0) > 6 * 3600e3) { try { await refreshFeed(f); changed = true; } catch(e) {} }
+  if (changed) { saveFeeds(); if (typeof renderSchedule === "function") renderSchedule(); }
+})();
+
+const importModal = document.getElementById("importModal");
+let pendingClasses = null, shotImages = [];
+function guessFeedName(url) {
+  if (/instructure|canvas/i.test(url)) return "Canvas";
+  if (/google\.com\/calendar/i.test(url)) return /classroom/i.test(url) ? "Google Classroom" : "Google Calendar";
+  try { return new URL(url.replace(/^webcal/i, "https")).hostname.replace(/^www\./, ""); } catch(e) { return "Calendar"; }
+}
+function imStatus(msg, kind) { const s = document.getElementById("imStatus"); s.className = "modal-status" + (kind ? " " + kind : ""); s.textContent = msg; s.hidden = !msg; }
+function renderFeedList() {
+  const box = document.getElementById("imFeeds");
+  box.innerHTML = calFeeds.length ? `<div class="or-line"><span>On your calendar</span></div>` + calFeeds.map(f => `
+    <div class="im-feed" style="--c:${f.color}">
+      <span class="im-dot"></span>
+      <span class="im-name"><b>${sEsc(f.name)}</b><small>${f.kind === "url" ? "Link · updates itself" : f.kind === "shot" ? "From a screenshot" : "From a file"} · ${(f.events || []).length} items</small></span>
+      ${f.url ? `<button type="button" class="action-btn" data-feed="refresh" data-id="${f.id}">Refresh</button>` : ""}
+      <button type="button" class="action-btn danger" data-feed="remove" data-id="${f.id}">${f.confirm ? "Tap to confirm" : "Remove"}</button>
+    </div>`).join("") : "";
+}
+function addFeed(f) {
+  f.id = "f" + Date.now().toString(36);
+  f.color = f.color || FEED_COLORS[calFeeds.length % FEED_COLORS.length];
+  f.updated = Date.now();
+  calFeeds.push(f); saveFeeds(); renderFeedList(); renderSchedule();
+  imStatus(`Added ${f.events.length} items from ${f.name}.`, "ok");
+}
+function openImportModal() {
+  closeEventModal();
+  pendingClasses = null; shotImages = [];
+  document.getElementById("imUrl").value = "";
+  document.getElementById("imClasses").innerHTML = "";
+  document.getElementById("imShotName").textContent = "";
+  imStatus("");
+  renderFeedList();
+  importModal.classList.add("open");
+}
+function closeImportModal() { importModal.classList.remove("open"); }
+document.getElementById("evImport").onclick = openImportModal;
+document.getElementById("imClose").onclick = closeImportModal;
+importModal.addEventListener("click", e => { if (e.target === importModal) closeImportModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && importModal.classList.contains("open")) closeImportModal(); });
+
+document.getElementById("imUrlAdd").onclick = async () => {
+  const url = document.getElementById("imUrl").value.trim();
+  if (!url) { imStatus("Paste a calendar link first.", "error"); return; }
+  imStatus("Loading that calendar…");
+  try {
+    const f = { kind: "url", url, name: guessFeedName(url), events: [] };
+    await refreshFeed(f);
+    if (!f.events.length) { imStatus("That calendar has no events in it yet.", "error"); return; }
+    addFeed(f); document.getElementById("imUrl").value = "";
+  } catch(e) { imStatus(e.message, "error"); }
+};
+document.getElementById("imFile").onchange = async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  if (!file) return;
+  const events = expandEvents(parseIcs(await file.text()));
+  if (!events.length) { imStatus("No events found in that file. Pick a calendar (.ics) file.", "error"); return; }
+  addFeed({ kind: "file", name: file.name.replace(/\.ics$/i, ""), events });
+};
+document.getElementById("imShot").onchange = async e => {
+  const files = [...e.target.files].slice(0, 3); e.target.value = "";
+  if (!files.length) return;
+  document.getElementById("imShotName").textContent = files.map(f => f.name).join(", ");
+  imStatus("Reading your schedule…");
+  try {
+    shotImages = await Promise.all(files.map(f => shrinkImage(f)));
+    const { classes } = await importCall("/schedule", { images: shotImages });
+    if (!classes || !classes.length) { imStatus("Couldn't find any classes in that. Try a screenshot of the weekly view.", "error"); return; }
+    pendingClasses = classes; imStatus("");
+    const today = getTodayStr();
+    document.getElementById("imClasses").innerHTML = `
+      <div class="im-found">${classes.map((c, i) => `<label class="im-class"><input type="checkbox" data-i="${i}" checked>
+        <span><b>${sEsc(c.name)}</b><small>${c.days.join(" ")} · ${fmtTime(c.start)}${c.end ? "–" + fmtTime(c.end) : ""}${c.location ? " · " + sEsc(c.location) : ""}</small></span></label>`).join("")}</div>
+      <div class="ev-row">
+        <label class="ev-field"><span>Classes start</span><input type="date" id="imFrom" value="${classes[0].startDate || today}"></label>
+        <label class="ev-field"><span>Classes end</span><input type="date" id="imTo" value="${classes[0].endDate || sAdd(today, 110)}"></label>
+      </div>
+      <button type="button" class="modal-btn primary" id="imClassesAdd">Add these classes</button>`;
+  } catch(err) { imStatus(err.message, "error"); }
+};
+importModal.addEventListener("click", e => {
+  if (e.target.id === "imClassesAdd") {
+    const from = document.getElementById("imFrom").value, to = document.getElementById("imTo").value;
+    if (!from || !to || to < from) { imStatus("Pick when classes start and end.", "error"); return; }
+    const picked = [...importModal.querySelectorAll(".im-class input:checked")].map(x => pendingClasses[+x.dataset.i]);
+    if (!picked.length) { imStatus("Pick at least one class.", "error"); return; }
+    addFeed({ kind: "shot", name: "Class schedule", classes: picked, events: classesToEvents(picked, from, to) });
+    document.getElementById("imClasses").innerHTML = ""; document.getElementById("imShotName").textContent = "";
+    return;
+  }
+  const b = e.target.closest("[data-feed]"); if (!b) return;
+  const f = calFeeds.find(x => x.id === b.dataset.id); if (!f) return;
+  if (b.dataset.feed === "remove") {
+    if (!f.confirm) { f.confirm = true; renderFeedList(); return; }
+    calFeeds = calFeeds.filter(x => x !== f); saveFeeds(); renderFeedList(); renderSchedule(); imStatus("");
+  } else {
+    imStatus("Refreshing…");
+    refreshFeed(f).then(() => { saveFeeds(); renderFeedList(); renderSchedule(); imStatus("Up to date.", "ok"); }).catch(err => imStatus(err.message, "error"));
+  }
+});
+// screenshots get shrunk before sending, like syllabus photos
+function shrinkImage(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => rej(new Error("Couldn't open that picture."));
+    img.src = url;
+  });
+}
 
 /* ---- Notebooks: several notebooks (each its own type and pages, one page per day) + sticky notes,
    all laid out on a desk. Stored on this device: "notebooks", "notebookPagesBy" (pages per notebook),

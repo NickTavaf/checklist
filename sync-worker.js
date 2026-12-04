@@ -14,7 +14,7 @@
 //   Optional: instead of Cloudflare's AI you can use Claude by adding a secret
 //   named ANTHROPIC_API_KEY. If both are set, Cloudflare's AI is used.
 
-const WORKER_VERSION = "2026-11-18-parser2";
+const WORKER_VERSION = "2026-12-04-imports";
 const CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CF_VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"; // reads photos / scanned pages
 const MAX_IMAGES = 10;
@@ -443,6 +443,66 @@ async function handleAuth(request, env, action) {
   return json({ error: "Not found." }, 404);
 }
 
+/* ---------- calendar imports ---------- */
+
+// Fetches a calendar feed (Canvas "Calendar Feed", Google Calendar iCal link, a schedule
+// builder's export...) for the app, since browsers can't read other sites' feeds directly.
+async function handleIcs(request) {
+  let url = "";
+  try { url = request.method === "POST" ? String((await request.json()).url || "") : (new URL(request.url).searchParams.get("url") || ""); } catch (e) {}
+  url = url.trim().replace(/^webcals?:\/\//i, "https://");
+  let u;
+  try { u = new URL(url); } catch (e) { return json({ error: "That doesn't look like a link." }, 400); }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return json({ error: "Only web links work here." }, 400);
+  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[|0\.)/i.test(u.hostname)) return json({ error: "That link can't be used." }, 400);
+  let resp;
+  try { resp = await fetch(u.toString(), { headers: { "accept": "text/calendar, text/plain, */*", "user-agent": "ChecklistCalendarImport/1.0" }, redirect: "follow" }); }
+  catch (e) { return json({ error: "Couldn't reach that link." }, 502); }
+  if (!resp.ok) return json({ error: `That link answered with an error (${resp.status}). Check it's the full feed link.` }, 502);
+  const text = await resp.text();
+  if (text.length > 3000000) return json({ error: "That calendar is too big." }, 413);
+  if (!/BEGIN:VCALENDAR/i.test(text)) return json({ error: "That link isn't a calendar feed. Look for a link ending in .ics, or one called iCal / Calendar Feed." }, 422);
+  return json({ ics: text });
+}
+
+const SCHEDULE_INSTRUCTIONS = `You read a student's class schedule and list the weekly class meetings.
+Return ONLY JSON: {"classes":[{"name":"","days":["Mon"],"start":"HH:MM","end":"HH:MM","location":"","startDate":"YYYY-MM-DD or empty","endDate":"YYYY-MM-DD or empty"}]}
+- days use Sun Mon Tue Wed Thu Fri Sat. Times are 24-hour. One entry per distinct meeting pattern (a lab on another day is its own entry).
+- name: course code and title as shown (e.g. "MATH 101 Calculus I"). Skip online/asynchronous classes with no time.
+- Use dates only if the schedule shows them. Never invent classes.`;
+
+async function handleSchedule(request, env) {
+  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  if (!env.AI) return json({ error: "The Worker has no AI connected." }, 500);
+  let body;
+  try { body = await request.json(); } catch (e) { return json({ error: "Bad request." }, 400); }
+  const images = cleanImages(body.images);
+  let text = String(body.text || "").trim();
+  if (!images.length && text.length < 10) return json({ error: "Add a screenshot of your schedule first." }, 400);
+  try {
+    for (const img of images) text += "\n\n" + await transcribePage(env, img);
+  } catch (e) {
+    const m = String(e && e.message || e);
+    if (/limit|quota|neuron|429/i.test(m)) return json({ error: "Today's free AI allowance is used up. Try again tomorrow." }, 429);
+    return json({ error: "The AI couldn't read that screenshot. Try a clearer one." }, 502);
+  }
+  if (text.length > MAX_SYLLABUS_CHARS) text = text.slice(0, MAX_SYLLABUS_CHARS);
+  let out;
+  try {
+    out = await env.AI.run(CF_MODEL, { messages: [{ role: "system", content: SCHEDULE_INSTRUCTIONS }, { role: "user", content: text }], max_tokens: 2048, temperature: 0 });
+  } catch (e) { return json({ error: "The AI couldn't read that one. Try again." }, 502); }
+  let parsed;
+  try { const r = out && out.response; parsed = typeof r === "string" ? extractJson(r) : r; } catch (e) { return json({ error: "The AI's answer couldn't be read. Try again." }, 502); }
+  const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], hm = t => /^\d{1,2}:\d{2}$/.test(t || "") ? t.padStart(5, "0") : "";
+  const classes = (parsed && Array.isArray(parsed.classes) ? parsed.classes : []).map(c => ({
+    name: String(c.name || "").slice(0, 120).trim(),
+    days: (Array.isArray(c.days) ? c.days : []).map(d => String(d).slice(0, 3)).map(d => d[0] ? d[0].toUpperCase() + d.slice(1).toLowerCase() : d).filter(d => DAYS.includes(d)),
+    start: hm(c.start), end: hm(c.end), location: String(c.location || "").slice(0, 120),
+    startDate: /^\d{4}-\d{2}-\d{2}$/.test(c.startDate || "") ? c.startDate : "", endDate: /^\d{4}-\d{2}-\d{2}$/.test(c.endDate || "") ? c.endDate : "",
+  })).filter(c => c.name && c.days.length && c.start);
+  return json({ classes });
+}
+
 /* ---------- entry point ---------- */
 
 export default {
@@ -451,6 +511,8 @@ export default {
 
     const path = new URL(request.url).pathname.replace(/\/+$/, "");
     if (path === "/parse") return handleParse(request, env);
+    if (path === "/ics") return handleIcs(request);
+    if (path === "/schedule") return handleSchedule(request, env);
     if (path.startsWith("/auth/")) return handleAuth(request, env, path.slice(6));
     // Quick check that this version is the one running: open <worker url>/version in a browser
     if (path === "/version") return json({ version: WORKER_VERSION, syncsNotebooks: true, accounts: true, syncsTheme: true, kv: !!env.SYNC, ai: !!env.AI });
